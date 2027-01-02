@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  document.documentElement.classList.add("js-ready");
+
   var LEAD_URL =
     window.DUPAGE_AI_LEAD_URL ||
     "https://script.google.com/macros/s/AKfycbwLhi8NfgxaZcyortgbsihMDLQr0jlr-P9nAbm6IwifZS6dfMD1kt_XG5dRCuMkPrmaog/exec";
@@ -86,7 +88,7 @@
   }
 
   /* --------------------------------------------------------------------------
-     Attribution Capture (sessionStorage) + Meta Pixel 1132900752840165
+     Attribution Capture (sessionStorage) + Meta Pixel (Live Host Only + Local Spy)
      -------------------------------------------------------------------------- */
   var ATTR_KEY = "dupage_ai_attr";
   function readAttr() {
@@ -110,7 +112,7 @@
     } catch (e) {}
     return stored;
   }
-  var capturedAttr = readAttr();
+  readAttr();
 
   function track(ev, params) {
     if (typeof window.fbq === "function") {
@@ -118,7 +120,8 @@
     }
   }
 
-  if (PIXEL_ID) {
+  var isLocalHost = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|)$/.test(window.location.hostname);
+  if (PIXEL_ID && !isLocalHost) {
     (function (f, b, e, v, n, t, s) {
       if (f.fbq) return;
       n = f.fbq = function () {
@@ -137,426 +140,387 @@
     })(window, document, "script", "https://connect.facebook.net/en_US/fbevents.js");
     window.fbq("init", PIXEL_ID);
     track("PageView");
+  } else if (PIXEL_ID && isLocalHost) {
+    window.__fbqCalls = window.__fbqCalls || [];
+    window.fbq = window.fbq || function () {
+      window.__fbqCalls.push(Array.prototype.slice.call(arguments));
+    };
+    window.fbq("init", PIXEL_ID);
+    track("PageView");
   }
 
-  if ("IntersectionObserver" in window && $("#systems")) {
-    var seenSystems = false;
-    var sysObserver = new IntersectionObserver(
-      function (entries) {
-        if (
-          !seenSystems &&
-          entries.some(function (e) {
-            return e.isIntersecting;
-          })
-        ) {
-          seenSystems = true;
-          track("ViewContent", { content_name: "Core B2B Systems" });
-          sysObserver.disconnect();
-        }
-      },
-      { threshold: 0.2 }
-    );
-    sysObserver.observe($("#systems"));
-  }
-
-  /* --------------------------------------------------------------------------
-     Reduced Motion + Save-Data Flags
-     -------------------------------------------------------------------------- */
   var prefersReduced = function () {
     return !!(
       window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     );
   };
-  var isSaveData = function () {
-    return !!(navigator.connection && navigator.connection.saveData);
-  };
-  var isMotionOff = function () {
-    return prefersReduced() || isSaveData();
-  };
-  if (isSaveData()) document.documentElement.classList.add("save-data");
 
   /* --------------------------------------------------------------------------
-     Full-Viewport Living Twilight Canvas (#bg-flow)
+     Interactive 4-Room Cutaway Modal (Keyboard-Trapped, Escape Restores Focus)
      -------------------------------------------------------------------------- */
-  (function initTwilightCanvas() {
-    var cvs = $("#bg-flow");
-    var ctx = cvs && cvs.getContext ? cvs.getContext("2d", { alpha: false }) : null;
-    if (!cvs || !ctx) return;
+  var ROOMS = {
+    prices: {
+      kicker: "Room 01 — Prices",
+      title: "Fast quotes & supplier price checks",
+      desc: "Stops you from spending nights updating spreadsheets or typing the same estimates by hand.",
+      bullets: [
+        "Drafts clean customer estimates from your real price list in seconds",
+        "Flags supplier cost jumps before they eat your margin",
+        "Runs under your own logins with zero monthly lock-in"
+      ],
+      bottleneck: "Quote drafting & supplier price updates"
+    },
+    books: {
+      kicker: "Room 02 — Books",
+      title: "Daily profit, receipts & inbox triage",
+      desc: "Sorts vendor emails, organizes receipts, and sends a plain-English daily snapshot.",
+      bullets: [
+        "Replaces bloated monthly tools with lean custom helpers",
+        "Pulls orders, expenses, and inbox tasks into one clear morning view",
+        "See it work on your real files before you pay a dollar"
+      ],
+      bottleneck: "Automating 1 repetitive daily task"
+    },
+    leads: {
+      kicker: "Room 03 — New leads",
+      title: "Instant missed-call text-back & follow-up",
+      desc: "When you miss a call on a job or with a customer, an AI helper texts them back in seconds.",
+      bullets: [
+        "Replies immediately asking what they need and their ZIP code",
+        "Logs every caller cleanly into your sheet and inbox",
+        "Stops warm local buyers from calling the next business on Google"
+      ],
+      bottleneck: "Missed calls & slow lead follow-up"
+    },
+    owed: {
+      kicker: "Room 04 — Money owed",
+      title: "Polite overdue invoice & old-quote follow-up",
+      desc: "Follows up automatically on unpaid invoices and quiet estimates without awkward chasing.",
+      bullets: [
+        "Sends polite, human-sounding reminders on overdue balances",
+        "Re-engages past estimates that never said yes or no",
+        "Brings cash in faster with zero extra desk hours"
+      ],
+      bottleneck: "Overdue invoices & old quote follow-up"
+    }
+  };
 
-    var w = 0;
-    var h = 0;
-    var dpr = 1;
-    var raf = 0;
-    var lastTs = 0;
-    var elapsed = 0;
-    var lastScroll = window.scrollY || 0;
-    var scrollVel = 0;
+  (function initRoomModal() {
+    var btns = $$(".room-btn");
+    var backdrop = $("#room-modal-backdrop");
+    var modal = $("#room-modal");
+    var closeBtn = $("#modal-close");
+    var kicker = $("#modal-kicker");
+    var title = $("#modal-title");
+    var desc = $("#modal-desc");
+    var bullets = $("#modal-bullets");
+    var cta = $("#modal-cta");
+    if (!btns.length || !backdrop || !modal) return;
 
-    var clouds = [
-      { bx: 0.22, by: 0.24, rx: 0.22, ry: 0.18, sx: 0.00027, sy: 0.00033, px: 0.4, py: 1.1, rad: 0.62, c0: "rgba(15,89,105,.72)", c1: "rgba(15,89,105,.24)", c2: "rgba(15,89,105,0)" },
-      { bx: 0.78, by: 0.30, rx: 0.20, ry: 0.20, sx: 0.00031, sy: 0.00025, px: 2.1, py: 0.6, rad: 0.58, c0: "rgba(19,104,120,.68)", c1: "rgba(19,104,120,.22)", c2: "rgba(19,104,120,0)" },
-      { bx: 0.52, by: 0.68, rx: 0.26, ry: 0.18, sx: 0.00038, sy: 0.00029, px: 4.2, py: 2.5, rad: 0.56, c0: "rgba(255,125,42,.42)", c1: "rgba(255,125,42,.14)", c2: "rgba(255,125,42,0)" },
-      { bx: 0.18, by: 0.76, rx: 0.18, ry: 0.22, sx: 0.00043, sy: 0.00036, px: 1.3, py: 3.9, rad: 0.48, c0: "rgba(255,180,105,.34)", c1: "rgba(255,180,105,.11)", c2: "rgba(255,180,105,0)" },
-      { bx: 0.84, by: 0.74, rx: 0.22, ry: 0.19, sx: 0.00029, sy: 0.00041, px: 5.1, py: 1.8, rad: 0.54, c0: "rgba(19,104,120,.62)", c1: "rgba(255,125,42,.16)", c2: "rgba(15,89,105,0)" }
-    ];
+    var lastTrigger = null;
 
-    var bokeh = [];
-    for (var i = 0; i < 28; i++) {
-      var s1 = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
-      var r1 = s1 - Math.floor(s1);
-      var s2 = Math.sin(i * 39.346 + 11.135) * 43758.5453;
-      var r2 = s2 - Math.floor(s2);
-      var s3 = Math.sin(i * 73.156 + 52.719) * 43758.5453;
-      var r3 = s3 - Math.floor(s3);
-      var depth = 0.35 + r3 * 0.85;
-      bokeh.push({
-        x: r1,
-        y: r2,
-        depth: depth,
-        r: 2.4 + r3 * 7.5,
-        vx: (r1 - 0.5) * 0.000018 * depth,
-        vy: -(0.000014 + r2 * 0.000026) * depth,
-        twinkleFreq: 0.0012 + r1 * 0.0018,
-        phase: r2 * Math.PI * 2,
-        warm: i % 4 !== 0
+    function closeModal() {
+      backdrop.hidden = true;
+      document.body.style.overflow = "";
+      if (lastTrigger && typeof lastTrigger.focus === "function") {
+        lastTrigger.focus();
+      }
+    }
+
+    function openModal(key, trigger) {
+      var data = ROOMS[key];
+      if (!data) return;
+      lastTrigger = trigger;
+      if (kicker) kicker.textContent = data.kicker;
+      if (title) title.textContent = data.title;
+      if (desc) desc.textContent = data.desc;
+      if (bullets) {
+        bullets.textContent = "";
+        data.bullets.forEach(function (txt) {
+          var li = document.createElement("li");
+          li.textContent = txt;
+          bullets.appendChild(li);
+        });
+      }
+      if (cta) cta.setAttribute("data-pick-bottleneck", data.bottleneck);
+      backdrop.hidden = false;
+      document.body.style.overflow = "hidden";
+      if (closeBtn) closeBtn.focus();
+      track("ViewContent", { content_name: "room_" + key });
+    }
+
+    btns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        openModal(btn.getAttribute("data-room"), btn);
       });
-    }
+    });
 
-    function resize() {
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      w = Math.max(1, window.innerWidth || 1280);
-      h = Math.max(1, window.innerHeight || 800);
-      cvs.width = Math.round(w * dpr);
-      cvs.height = Math.round(h * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function render(t) {
-      ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = "#04171b";
-      ctx.fillRect(0, 0, w, h);
-
-      var dim = Math.max(w, h);
-      var scrollShift = (lastScroll % Math.max(1, h * 3)) / (h * 3);
-
-      ctx.globalCompositeOperation = "screen";
-      for (var cIdx = 0; cIdx < clouds.length; cIdx++) {
-        var c = clouds[cIdx];
-        var cx = (c.bx + Math.sin(t * c.sx + c.px) * c.rx) * w;
-        var cy = (c.by + Math.cos(t * c.sy + c.py) * c.ry + Math.sin(scrollShift * Math.PI * 2 + cIdx) * 0.05) * h;
-        var rr = dim * c.rad;
-        var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rr);
-        g.addColorStop(0, c.c0);
-        g.addColorStop(0.48, c.c1);
-        g.addColorStop(1, c.c2);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
-      }
-
-      ctx.globalCompositeOperation = "lighter";
-      for (var bIdx = 0; bIdx < bokeh.length; bIdx++) {
-        var p = bokeh[bIdx];
-        var tw = 0.52 + 0.48 * Math.sin(t * p.twinkleFreq + p.phase);
-        var alpha = (0.16 + 0.34 * p.depth) * tw;
-        var px = p.x * w;
-        var py = p.y * h;
-        var pr = p.r * (0.85 + 0.25 * tw);
-        var bg = ctx.createRadialGradient(px, py, 0, px, py, pr * 2.8);
-        if (p.warm) {
-          bg.addColorStop(0, "rgba(255,212,158," + alpha.toFixed(3) + ")");
-          bg.addColorStop(0.4, "rgba(255,125,42," + (alpha * 0.58).toFixed(3) + ")");
-          bg.addColorStop(1, "rgba(255,125,42,0)");
-        } else {
-          bg.addColorStop(0, "rgba(130,224,238," + (alpha * 0.75).toFixed(3) + ")");
-          bg.addColorStop(0.45, "rgba(19,104,120," + (alpha * 0.42).toFixed(3) + ")");
-          bg.addColorStop(1, "rgba(19,104,120,0)");
+    if (closeBtn) closeBtn.addEventListener("click", closeModal);
+    if (cta) cta.addEventListener("click", closeModal);
+    backdrop.addEventListener("click", function (e) {
+      if (e.target === backdrop) closeModal();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (backdrop.hidden) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeModal();
+      } else if (e.key === "Tab") {
+        var focusables = modal.querySelectorAll('button, a[href], [tabindex]:not([tabindex="-1"])');
+        if (!focusables.length) return;
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
         }
-        ctx.fillStyle = bg;
-        ctx.beginPath();
-        ctx.arc(px, py, pr * 2.8, 0, Math.PI * 2);
-        ctx.fill();
       }
-      ctx.globalCompositeOperation = "source-over";
-    }
-
-    function step(ts) {
-      raf = 0;
-      if (document.hidden || isMotionOff()) {
-        lastTs = 0;
-        return;
-      }
-      if (!lastTs) lastTs = ts;
-      var dt = Math.min(50, ts - lastTs);
-      lastTs = ts;
-      elapsed += dt;
-
-      var sy = window.scrollY || 0;
-      var dy = sy - lastScroll;
-      lastScroll = sy;
-      scrollVel = scrollVel * 0.88 + Math.max(-40, Math.min(40, dy)) * 0.12;
-
-      for (var j = 0; j < bokeh.length; j++) {
-        var p = bokeh[j];
-        p.x += p.vx * dt;
-        p.y += p.vy * dt - scrollVel * 0.00055 * p.depth * dt * 0.06;
-        if (p.x < -0.05) p.x += 1.1;
-        else if (p.x > 1.05) p.x -= 1.1;
-        if (p.y < -0.05) p.y += 1.1;
-        else if (p.y > 1.05) p.y -= 1.1;
-      }
-      render(elapsed);
-      raf = requestAnimationFrame(step);
-    }
-
-    function sync() {
-      if (isMotionOff()) {
-        if (raf) {
-          cancelAnimationFrame(raf);
-          raf = 0;
-        }
-        lastTs = 0;
-        render(elapsed || 12000);
-        return;
-      }
-      if (document.hidden) {
-        if (raf) {
-          cancelAnimationFrame(raf);
-          raf = 0;
-        }
-        lastTs = 0;
-        return;
-      }
-      if (!raf) raf = requestAnimationFrame(step);
-    }
-
-    resize();
-    render(12000);
-    if (!isMotionOff() && !document.hidden) raf = requestAnimationFrame(step);
-    window.addEventListener(
-      "resize",
-      function () {
-        resize();
-        if (isMotionOff()) render(elapsed || 12000);
-      },
-      { passive: true }
-    );
-    document.addEventListener("visibilitychange", sync);
-    if (window.matchMedia) {
-      var mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-      if (mq.addEventListener) mq.addEventListener("change", sync);
-    }
+    });
   })();
 
   /* --------------------------------------------------------------------------
-     Sticky Header (Glass -> Solid) + #scroll-bar
+     Floating Header + Scroll Progress + Scroll-Scrubbed Manifesto
      -------------------------------------------------------------------------- */
-  (function initHeaderScroll() {
-    var hdr = $("header");
-    var bar = $("#scroll-bar");
-    var ticking = false;
+  (function initScrollMotion() {
+    var header = $("#site-header");
+    var bar = $("#scroll-progress");
+    var manifestoEl = $("#manifesto-text");
+    var wordSpans = [];
 
-    function syncScroll() {
+    if (manifestoEl) {
+      var rawText = (manifestoEl.textContent || "").trim();
+      var words = rawText.split(/\s+/);
+      manifestoEl.textContent = "";
+      words.forEach(function (w, idx) {
+        var sp = document.createElement("span");
+        sp.className = "manifesto-word";
+        sp.textContent = idx === words.length - 1 ? w : w + " ";
+        manifestoEl.appendChild(sp);
+        wordSpans.push(sp);
+      });
+    }
+
+    var ticking = false;
+    function update() {
       ticking = false;
-      var y = window.scrollY || document.documentElement.scrollTop || 0;
-      if (hdr) hdr.classList.toggle("is-solid", y > 24);
-      var max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      if (bar) bar.style.transform = "scaleX(" + Math.min(1, Math.max(0, y / max)) + ")";
+      var sy = window.scrollY || 0;
+      if (header) {
+        header.classList.toggle("is-scrolled", sy > 36);
+      }
+      if (bar) {
+        var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        var pct = Math.max(0, Math.min(1, sy / maxScroll));
+        bar.style.transform = "scaleX(" + pct.toFixed(4) + ")";
+      }
+      if (manifestoEl && wordSpans.length) {
+        if (prefersReduced()) {
+          wordSpans.forEach(function (sp) {
+            sp.classList.add("is-lit");
+          });
+        } else {
+          var rect = manifestoEl.getBoundingClientRect();
+          var vh = window.innerHeight || 800;
+          var start = vh * 0.86;
+          var end = vh * 0.24;
+          var progress = Math.max(0, Math.min(1, (start - rect.top) / Math.max(1, start - end + rect.height * 0.45)));
+          var litCount = Math.floor(progress * (wordSpans.length + 2));
+          for (var i = 0; i < wordSpans.length; i++) {
+            if (i < litCount) {
+              wordSpans[i].classList.add("is-lit");
+            } else {
+              wordSpans[i].classList.remove("is-lit");
+            }
+          }
+        }
+      }
     }
 
     function onScroll() {
       if (!ticking) {
         ticking = true;
-        requestAnimationFrame(syncScroll);
+        requestAnimationFrame(update);
       }
     }
 
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll, { passive: true });
-    syncScroll();
+    update();
   })();
 
   /* --------------------------------------------------------------------------
-     Fail-Safe Scroll Reveals
+     Scroll Reveal Observer
      -------------------------------------------------------------------------- */
-  (function initReveals() {
-    var els = $$("[data-reveal]");
-    if (!els.length) return;
-    if (!prefersReduced() && "IntersectionObserver" in window) {
-      document.documentElement.classList.add("has-reveal");
-      var show = function (el) {
-        el.classList.add("is-in");
-      };
-      var io = new IntersectionObserver(
-        function (entries) {
-          entries.forEach(function (entry) {
-            if (entry.isIntersecting) {
-              show(entry.target);
-              io.unobserve(entry.target);
-            }
-          });
-        },
-        { threshold: 0.08, rootMargin: "0px 0px -30px 0px" }
-      );
-      els.forEach(function (el) {
-        io.observe(el);
+  (function initReveal() {
+    var nodes = $$("[data-reveal]");
+    if (!nodes.length) return;
+    if (prefersReduced() || !("IntersectionObserver" in window)) {
+      nodes.forEach(function (n) {
+        n.classList.add("is-in");
       });
-      var sweep = function () {
-        var vh = window.innerHeight || 800;
-        var atBottom = window.scrollY + vh >= document.documentElement.scrollHeight - 40;
-        els.forEach(function (el) {
-          if (!el.classList.contains("is-in")) {
-            var r = el.getBoundingClientRect();
-            if (atBottom || r.top < vh * 1.02) {
-              show(el);
-              io.unobserve(el);
-            }
+      return;
+    }
+    var io = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-in");
+            io.unobserve(entry.target);
           }
         });
-      };
-      window.addEventListener("scroll", sweep, { passive: true });
-      setTimeout(sweep, 600);
-      setTimeout(sweep, 1800);
-    } else {
-      els.forEach(function (el) {
-        el.classList.add("is-in");
-      });
-    }
+      },
+      { threshold: 0.05, rootMargin: "60px 0px" }
+    );
+    nodes.forEach(function (n) {
+      io.observe(n);
+    });
   })();
 
   /* --------------------------------------------------------------------------
-     Interactive 37-ZIP DuPage County Grid & Instant Checker (#area)
+     Interactive Higgsfield V9 Reel Controls + System Tabs
+     -------------------------------------------------------------------------- */
+  (function initDemoStage() {
+    var vid = $("#demo-video");
+    var playBtn = $("#reel-play");
+    var muteBtn = $("#reel-mute");
+
+    if (vid && playBtn && muteBtn) {
+      playBtn.addEventListener("click", function () {
+        if (vid.paused) {
+          var p = vid.play();
+          if (p && typeof p.catch === "function") p.catch(function () {});
+          playBtn.textContent = "Pause";
+          playBtn.setAttribute("aria-pressed", "true");
+        } else {
+          vid.pause();
+          playBtn.textContent = "Play Preview";
+          playBtn.setAttribute("aria-pressed", "false");
+        }
+      });
+
+      muteBtn.addEventListener("click", function () {
+        vid.muted = !vid.muted;
+        muteBtn.textContent = vid.muted ? "Sound Off" : "Sound On";
+        muteBtn.setAttribute("aria-pressed", String(vid.muted));
+      });
+    }
+
+    var tabs = $$('[role="tab"]');
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var targetId = tab.getAttribute("aria-controls");
+        tabs.forEach(function (t) {
+          var active = t === tab;
+          t.setAttribute("aria-selected", String(active));
+          var panel = document.getElementById(t.getAttribute("aria-controls"));
+          if (panel) panel.hidden = !active;
+        });
+        if (targetId) {
+          track("ViewContent", { content_name: targetId });
+        }
+      });
+    });
+  })();
+
+  /* --------------------------------------------------------------------------
+     Interactive 37-ZIP Checker & Clickable Grid
      -------------------------------------------------------------------------- */
   var onTownSelectedFromArea = null;
 
-  (function initZipArea() {
+  (function initZipChecker() {
     var grid = $("#zip-grid");
     var form = $("#zip-check-form");
     var input = $("#zip-input");
     var status = $("#zip-status");
     if (!grid) return;
 
-    var pills = [];
     DUPAGE_ZIPS.forEach(function (pair) {
       var zip = pair[0];
       var town = pair[1];
       var btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "zip-pill";
-      btn.setAttribute("role", "listitem");
+      btn.className = "zip-chip";
       btn.dataset.zip = zip;
-      btn.dataset.town = town;
-      btn.innerHTML = "<b>" + zip + "</b><span>" + town + "</span>";
+      btn.setAttribute("role", "listitem");
+      btn.innerHTML = "<strong>" + town + "</strong><span>" + zip + "</span>";
       btn.addEventListener("click", function () {
+        $$(".zip-chip.is-active").forEach(function (c) {
+          c.classList.remove("is-active");
+        });
+        btn.classList.add("is-active");
         if (input) input.value = zip;
-        checkZip(zip, true);
+        if (status) {
+          status.className = "zip-status is-hit";
+          status.textContent = "Covered for free visit — " + town + " (" + zip + ") is in DuPage Core. Pre-filled below.";
+        }
         if (typeof onTownSelectedFromArea === "function") {
           onTownSelectedFromArea(town + " " + zip);
         }
+        var book = $("#book");
+        if (book) book.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth" });
       });
       grid.appendChild(btn);
-      pills.push(btn);
     });
 
-    function clearHighlight() {
-      pills.forEach(function (p) {
-        p.classList.remove("is-match");
-      });
-    }
-
-    function checkZip(val, fromClick) {
-      var cleaned = (val || "").replace(/\D/g, "").slice(0, 5);
-      clearHighlight();
-      if (!cleaned) {
-        status.className = "zip-status";
-        status.textContent = "Enter any 5-digit ZIP to verify DuPage Core in-person coverage.";
-        return;
-      }
-      if (cleaned.length < 5) {
-        status.className = "zip-status";
-        status.textContent = "Keep typing — enter all 5 digits.";
-        return;
-      }
-      if (ZIP_MAP[cleaned]) {
-        status.className = "zip-status is-hit";
-        status.textContent =
-          "DuPage Core Confirmed — " +
-          ZIP_MAP[cleaned] +
-          " (" +
-          cleaned +
-          ") qualifies for free in-person & Zoom 15-min live demos." +
-          (fromClick ? " Town pre-filled in the demo form below." : "");
-        var hit = pills.find(function (p) {
-          return p.dataset.zip === cleaned;
-        });
-        if (hit) hit.classList.add("is-match");
-      } else {
-        status.className = "zip-status is-miss";
-        status.textContent =
-          cleaned +
-          " is outside our 37-ZIP DuPage Core ring — you can still book the same free 15-min live demo over Zoom.";
-      }
-    }
-
-    if (input) {
-      input.addEventListener("input", function () {
-        var digitsOnly = input.value.replace(/\D/g, "").slice(0, 5);
-        if (input.value !== digitsOnly) input.value = digitsOnly;
-        if (digitsOnly.length === 5 || digitsOnly.length === 0) checkZip(digitsOnly, false);
-      });
-    }
-
-    if (form) {
+    if (form && input && status) {
       form.addEventListener("submit", function (e) {
         e.preventDefault();
-        checkZip(input ? input.value : "", false);
+        var raw = input.value.trim();
+        var dp = detectDuPage(raw);
+        $$(".zip-chip.is-active").forEach(function (c) {
+          c.classList.remove("is-active");
+        });
+        if (dp.match) {
+          var chip = grid.querySelector('[data-zip="' + dp.zip + '"]');
+          if (chip) chip.classList.add("is-active");
+          status.className = "zip-status is-hit";
+          status.textContent = "Yes — " + dp.town + " (" + dp.zip + ") is covered for a free local visit and working sample.";
+          if (typeof onTownSelectedFromArea === "function") {
+            onTownSelectedFromArea(dp.town + " " + dp.zip);
+          }
+        } else if (raw.length >= 5) {
+          status.className = "zip-status is-miss";
+          status.textContent = "Outside DuPage Core — free 20-min Zoom visit and working sample are still available.";
+          if (typeof onTownSelectedFromArea === "function") {
+            onTownSelectedFromArea(raw);
+          }
+        } else {
+          status.className = "zip-status is-miss";
+          status.textContent = "Enter a 5-digit ZIP code (for example, 60517 for Woodridge).";
+        }
       });
     }
   })();
 
   /* --------------------------------------------------------------------------
-     Multi-Step B2B Lead Form (#quiz in #book)
+     4-Step Free Visit Booking Quiz (Preserves Live Google Apps Script Payload)
      -------------------------------------------------------------------------- */
   (function initQuiz() {
     var box = $("#quiz");
     if (!box) return;
 
     var BUSINESS_TYPES = [
-      "Personal / Home Computer Setup",
-      "Home Service / Trade",
-      "Salon / Local Shop",
-      "Medical / Dental / Office",
-      "E-com / Wholesale",
+      "Contractor / Home Services",
+      "Small Store / Local Shop",
+      "Salon, Spa or Studio",
+      "Medical, Dental or Office",
+      "Real Estate, Legal or Consulting",
       "Other Local Business"
     ];
 
     var BOTTLENECKS = [
-      "1-on-1 AI Setup on my computer & phone ($175 / 90 min)",
       "Missed calls & slow lead follow-up",
-      "Website + CRM & Google reviews",
-      "Manual spreadsheets & daily ops",
-      "Custom AI workflow for team"
+      "Quote drafting & supplier price updates",
+      "Overdue invoices & old quote follow-up",
+      "Website, QR Google reviews & booking",
+      "Automating 1 repetitive daily task"
     ];
 
-    var tick =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>';
-
-    var visitId = "";
-    try {
-      var bytes = new Uint8Array(12);
-      window.crypto.getRandomValues(bytes);
-      visitId = Array.prototype.map
-        .call(bytes, function (b) {
-          return b.toString(16).padStart(2, "0");
-        })
-        .join("");
-    } catch (e) {
-      visitId = String(Date.now()) + Math.random().toString(16).slice(2, 10);
-    }
-
     var state = {
-      id: visitId,
-      brand: "dupage-ai-consulting",
+      id: "dai-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
       business_type: "",
       town: "",
       in_dupage_zip: false,
@@ -566,18 +530,18 @@
       company: "",
       phone: "",
       email: "",
+      day: 0,
       time: "",
       time_label: "",
-      day: null,
       hp_x7: ""
     };
 
-    var step = 0; // 0, 1, 2, 3, or "end"
+    var step = 0;
     var sending = false;
     var slowSend = false;
-    var lastResult = null; // { how: 'saved'|'failed', sent }
+    var lastResult = null;
+    var tick = "✓";
 
-    /* Validation helpers (1:1 with Packed Calendar Ads) */
     function digits(v) {
       if (!/^[\d\s().+-]+$/.test(v)) return "";
       var d = v.replace(/\D/g, "");
@@ -591,7 +555,6 @@
       return /^[^\s@,]+@[^\s@,]+\.[^\s@,]{2,}$/.test(v);
     }
 
-    /* America/Chicago next 3 open days slot generator */
     var ZONE = "America/Chicago";
     var HOURS = [10, 12, 15, 17, 19];
     var clock = new Intl.DateTimeFormat("en-US", {
@@ -674,16 +637,16 @@
 
     function smsFallbackLink(sent) {
       var msg =
-        "Hi Sebastian, I'd like a 15-min DuPage AI Consulting live demo. " +
+        "Hi Sebastian, I'd like a free visit & sample from DuPage AI Help. " +
         "Name: " + sent.name +
         " (" + sent.company + "). " +
         "Business: " + sent.business_type + ". " +
         "Town/ZIP: " + sent.town + ". " +
-        "Bottleneck: " + sent.bottleneck + ". " +
-        (sent.time_label ? "Preferred slot: " + sent.time_label + ". " : "") +
+        "Focus: " + sent.bottleneck + ". " +
+        (sent.preferred_slot ? "Preferred slot: " + sent.preferred_slot + ". " : "") +
         "Phone: " + sent.phone + ". Email: " + sent.email + ".";
       return el("a", {
-        className: "btn",
+        className: "btn btn-primary",
         textContent: "Text Request to " + BIZ_PHONE_DISPLAY,
         href: "sms:" + BIZ_PHONE + "?&body=" + encodeURIComponent(msg)
       });
@@ -793,14 +756,14 @@
       if (step === "end" && lastResult) {
         var sent = lastResult.sent;
         if (lastResult.how === "saved") {
-          h.textContent = "Demo requested, " + sent.name + ".";
+          h.textContent = "Free visit requested, " + sent.name + ".";
           box.append(
             h,
             el("p", {
               textContent:
                 "Got it. I will text " +
                 sent.phone +
-                " personally to confirm your 15-minute live demo" +
+                " personally to confirm your free visit and working sample" +
                 (sent.preferred_slot ? " for " + sent.preferred_slot : "") +
                 "."
             }),
@@ -808,7 +771,7 @@
               "dl",
               {},
               el("div", {}, el("dt", { textContent: "Business" }), el("dd", { textContent: sent.company + " (" + sent.business_type + ")" })),
-              el("div", {}, el("dt", { textContent: "Location" }), el("dd", { textContent: sent.town + (sent.in_dupage_zip ? " — DuPage Core" : " — Zoom Demo") })),
+              el("div", {}, el("dt", { textContent: "Location" }), el("dd", { textContent: sent.town + (sent.in_dupage_zip ? " — DuPage Free Visit" : " — Zoom") })),
               el("div", {}, el("dt", { textContent: "Focus" }), el("dd", { textContent: sent.bottleneck })),
               sent.preferred_slot
                 ? el("div", {}, el("dt", { textContent: "Preferred Slot" }), el("dd", { textContent: sent.preferred_slot }))
@@ -832,7 +795,7 @@
         }
       } else {
         var dots = el("div", {
-          className: "five",
+          className: "quiz-steps",
           innerHTML: [0, 1, 2, 3]
             .map(function (i) {
               var cls = i < step ? "did" : i === step ? "now" : "";
@@ -845,7 +808,7 @@
         box.append(dots);
 
         if (step === 0) {
-          h.textContent = "Who is this for?";
+          h.textContent = "What kind of business do you run?";
           var list0 = el(
             "div",
             { className: "pickone" },
@@ -863,9 +826,9 @@
               return b;
             })
           );
-          box.append(h, el("small", { textContent: "Step 1 of 4 — Takes 30 seconds." }), list0);
+          box.append(h, el("small", { textContent: "Step 1 of 4 — Free visit, free estimate, free working sample." }), list0);
         } else if (step === 1) {
-          h.textContent = "What town or 5-digit ZIP are you in?";
+          h.textContent = "What town or 5-digit ZIP is your shop or office in?";
           var miss1 = el("small", { className: "oops", id: "q-town-miss" });
           miss1.setAttribute("role", "alert");
           var badge = el("div", { className: "dupage-badge", hidden: true });
@@ -887,11 +850,11 @@
             if (dp.match) {
               badge.hidden = false;
               badge.className = "dupage-badge";
-              badge.textContent = "DuPage Core (" + dp.town + " " + dp.zip + ") — In-person & Zoom available";
+              badge.textContent = "DuPage Core (" + dp.town + " " + dp.zip + ") — Free in-person visit available";
             } else if (townInput.value.trim().length >= 5) {
               badge.hidden = false;
               badge.className = "dupage-badge is-zoom";
-              badge.textContent = "Outside DuPage Core — 15-min Zoom live demo available";
+              badge.textContent = "Outside DuPage Core — Free 20-min Zoom visit & sample available";
             } else {
               badge.hidden = true;
             }
@@ -927,11 +890,11 @@
             },
             el("div", { className: "field" }, el("label", { htmlFor: "q-town", textContent: "Town or 5-digit ZIP" }), townInput, miss1),
             badge,
-            el("button", { className: "btn", type: "submit", textContent: "Next" })
+            el("button", { className: "btn btn-primary", type: "submit", textContent: "Next" })
           );
           box.append(h, form1, backBtn(0));
         } else if (step === 2) {
-          h.textContent = "What do you want help with first?";
+          h.textContent = "Which AI employee do you want to see work first?";
           var list2 = el(
             "div",
             { className: "pickone" },
@@ -951,7 +914,7 @@
           );
           box.append(h, list2, backBtn(1));
         } else if (step === 3) {
-          h.textContent = "Where should I send your demo confirmation?";
+          h.textContent = "Where should I send your free visit confirmation?";
 
           function makeField(key, labelText, props) {
             var err = el("small", { className: "oops", id: "q-" + key + "-miss" });
@@ -985,14 +948,11 @@
             };
           }
 
-          var isPersonal = state.business_type === "Personal / Home Computer Setup";
           var fName = makeField("name", "Your name", { type: "text", maxLength: 50, autocomplete: "name", placeholder: "First & last name" });
-          var fCompany = makeField("company", isPersonal ? "Company or role (optional)" : "Business name", { type: "text", maxLength: 60, autocomplete: "organization", placeholder: isPersonal ? "Optional — e.g. Personal / Home" : "Company or shop name" });
-          if (isPersonal) fCompany.input.removeAttribute("aria-required");
+          var fCompany = makeField("company", "Business name", { type: "text", maxLength: 60, autocomplete: "organization", placeholder: "Company or shop name" });
           var fPhone = makeField("phone", "Cell phone (US 10-digit)", { type: "tel", maxLength: 24, autocomplete: "tel", placeholder: "(630) 555-0199" });
           var fEmail = makeField("email", "Email address", { type: "email", maxLength: 100, autocomplete: "email", placeholder: "you@company.com" });
 
-          /* Preferred Demo Day / Time Picker (America/Chicago, next 3 open days) */
           var days = openDays();
           if (!state.day && days.length) state.day = days[0].day;
           var slotBox = el("div", { className: "slot-box" });
@@ -1055,13 +1015,12 @@
           if (state.day) renderTimes(state.day);
 
           slotBox.append(
-            el("strong", { textContent: "Preferred 15-min demo slot (Central Time)" }),
+            el("strong", { textContent: "Preferred free-visit slot (Central Time)" }),
             dayRow,
             timeRow,
             slotMiss
           );
 
-          /* Honeypot */
           var trapInput = el("input", {
             type: "text",
             name: "hp_x7",
@@ -1076,10 +1035,10 @@
           trapWrap.setAttribute("aria-hidden", "true");
 
           var submitBtn = el("button", {
-            className: "btn",
+            className: "btn btn-primary",
             type: "submit",
             disabled: sending,
-            textContent: sending ? "Sending..." : "Book My Free 15-Min Live Demo"
+            textContent: sending ? "Sending..." : "Get My Free Visit & Sample"
           });
           var waitEl = el("div", { className: "wait", textContent: slowSend ? "Still sending, hang on..." : "" });
           waitEl.setAttribute("role", "status");
@@ -1105,11 +1064,10 @@
                   fName.bad("Enter your name.");
                   if (!badEl) badEl = fName.input;
                 }
-                if (!state.company && !isPersonal) {
+                if (!state.company) {
                   fCompany.bad("Enter your business name.");
                   if (!badEl) badEl = fCompany.input;
                 }
-                if (isPersonal && !state.company) state.company = "Personal Setup";
                 if (!state.phone) {
                   fPhone.bad("Enter your cell phone number.");
                   if (!badEl) badEl = fPhone.input;
@@ -1150,7 +1108,7 @@
             waitEl,
             el("small", {
               textContent:
-                "By submitting, you agree DuPage AI Consulting may call, text, or email you about your 15-minute live demo. Message rates may apply. Reply STOP to opt out."
+                "By submitting, you agree DuPage AI Help may call, text, or email you about your free visit and sample. Message rates may apply. Reply STOP to opt out."
             })
           );
 
@@ -1160,7 +1118,7 @@
 
       var footerLinks = el(
         "div",
-        { className: "also2" },
+        { className: "quiz-links" },
         el("a", { href: "sms:" + BIZ_PHONE, textContent: "Text " + BIZ_PHONE_DISPLAY }),
         el("a", { href: "tel:" + BIZ_PHONE, textContent: "Call " + BIZ_PHONE_DISPLAY }),
         el("a", { href: "./privacy.html", textContent: "Privacy Policy" })
@@ -1172,15 +1130,13 @@
       }
     }
 
-    /* Wire up system card deep-links to pre-select bottleneck */
     $$("[data-pick-bottleneck]").forEach(function (link) {
       link.addEventListener("click", function () {
-        var val = link.getAttribute("data-pick-bottleneck");
-        if (val) state.bottleneck = val;
+        var bVal = link.getAttribute("data-pick-bottleneck");
+        if (bVal) state.bottleneck = bVal;
       });
     });
 
-    /* Wire up ZIP pill clicks to pre-fill town */
     onTownSelectedFromArea = function (townZip) {
       state.town = townZip;
       var dp = detectDuPage(townZip);
